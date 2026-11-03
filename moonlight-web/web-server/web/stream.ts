@@ -348,6 +348,7 @@ class ViewerApp implements Component {
         this.ensurePollLoopRunning()
 
         this.stream.getInput().addScreenKeyboardVisibleEvent(this.onScreenKeyboardSetVisible.bind(this))
+        this.stream.getInput().addScreenKeyboardToggleEvent(this.onScreenKeyboardToggle.bind(this))
         
         this.requestWakeLock();
     }
@@ -503,6 +504,15 @@ class ViewerApp implements Component {
             } else {
                 screenKeyboard.hide()
             }
+        }
+    }
+    private onScreenKeyboardToggle() {
+        const screenKeyboard = this.sidebar.getScreenKeyboard()
+
+        if (screenKeyboard.isVisible()) {
+            screenKeyboard.hide()
+        } else {
+            screenKeyboard.show()
         }
     }
 

@@ -16,6 +16,8 @@ const TOUCH_AS_CLICK_MIN_TIME_MS = 100
 const TOUCH_AS_CLICK_MAX_TIME_MS = 300
 // How much to move to open up the screen keyboard when having three touches at the same time
 const TOUCHES_AS_KEYBOARD_DISTANCE = 100
+// Time window for a three-finger tap, like upstream Moonlight's gesture
+const MULTI_FINGER_TAP_MAX_TIME_MS = 300
 
 // When a virtual and physical controller connect within this many ms, prefer the physical and skip the virtual in auto mode
 const VIRTUAL_SUPPRESSION_MS = 200
@@ -73,6 +75,7 @@ export function defaultStreamInputConfig(): StreamInputConfig {
 }
 
 export type ScreenKeyboardSetVisibleEvent = CustomEvent<{ visible: boolean }>
+export type ScreenKeyboardToggleEvent = CustomEvent<{}>
 
 export class StreamInput {
 
@@ -223,6 +226,9 @@ export class StreamInput {
     // -- External Event Listeners
     addScreenKeyboardVisibleEvent(listener: (event: ScreenKeyboardSetVisibleEvent) => void) {
         this.eventTarget.addEventListener("ml-screenkeyboardvisible", listener as any)
+    }
+    addScreenKeyboardToggleEvent(listener: (event: ScreenKeyboardToggleEvent) => void) {
+        this.eventTarget.addEventListener("ml-screenkeyboardtoggle", listener as any)
     }
 
     // -- On Stream Start
@@ -453,6 +459,11 @@ export class StreamInput {
     // Set when the current gesture has been consumed by a multi-touch action.
     // Prevents the remaining finger from producing a phantom click.
     private touchGestureSuppressClick: boolean = false
+    // Multi-finger tap tracking: when the third finger landed, the most fingers the
+    // gesture has seen, and whether any of them moved too far to be a tap
+    private tapStartTime: number | null = null
+    private tapFingerCount: number = 0
+    private tapMovedTooFar: boolean = false
 
     private onTouchMessage(event: MessageEvent) {
         const data = event.data
@@ -495,10 +506,20 @@ export class StreamInput {
     onTouchStart(event: TouchEvent, rect: DOMRect) {
         if (this.touchTracker.size == 0) {
             this.touchGestureSuppressClick = false
+            this.tapStartTime = null
+            this.tapFingerCount = 0
+            this.tapMovedTooFar = false
         }
 
         for (const touch of event.changedTouches) {
             this.updateTouchTracker(touch)
+        }
+
+        if (this.touchTracker.size >= 3) {
+            this.tapFingerCount = Math.max(this.tapFingerCount, this.touchTracker.size)
+            if (this.tapStartTime == null) {
+                this.tapStartTime = Date.now()
+            }
         }
 
         if (this.config.touchMode == "touch") {
@@ -630,6 +651,17 @@ export class StreamInput {
         for (const touch of event.changedTouches) {
             this.updateTouchTracker(touch)
         }
+
+        // A finger straying past the click distance means the gesture is a swipe or
+        // a drag, not a tap
+        if (this.tapFingerCount > 0 && !this.tapMovedTooFar) {
+            for (const trackedTouch of this.touchTracker.values()) {
+                if (this.calcTouchOriginDistance(trackedTouch, trackedTouch) > TOUCH_AS_CLICK_MAX_DISTANCE) {
+                    this.tapMovedTooFar = true
+                    break
+                }
+            }
+        }
     }
 
     onTouchEnd(event: TouchEvent, rect: DOMRect) {
@@ -683,6 +715,17 @@ export class StreamInput {
 
         if (this.touchTracker.size == 0) {
             this.touchGestureSuppressClick = false
+
+            // A quick three-finger tap toggles the screen keyboard, like upstream
+            // Moonlight; a fourth finger makes it something else entirely
+            if (this.tapFingerCount == 3 && this.tapStartTime != null && !this.tapMovedTooFar &&
+                    Date.now() - this.tapStartTime < MULTI_FINGER_TAP_MAX_TIME_MS) {
+                const toggleEvent: ScreenKeyboardToggleEvent = new CustomEvent("ml-screenkeyboardtoggle")
+                this.eventTarget.dispatchEvent(toggleEvent)
+            }
+            this.tapStartTime = null
+            this.tapFingerCount = 0
+            this.tapMovedTooFar = false
         }
     }
 
@@ -704,6 +747,9 @@ export class StreamInput {
         this.primaryTouch = null
         this.touchMouseAction = "default"
         this.touchGestureSuppressClick = false
+        this.tapStartTime = null
+        this.tapFingerCount = 0
+        this.tapMovedTooFar = false
         this.resetScrollRemainder()
     }
 
